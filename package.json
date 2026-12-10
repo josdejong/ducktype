@@ -24,7 +24,7 @@
   ],
   "dependencies": {},
   "devDependencies": {
-    "ava": "6.4.1"
+    "ava": "8.6.0"
   },
   "babel": {
     "ignore": [
