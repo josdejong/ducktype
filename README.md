@@ -220,6 +220,32 @@ var sum = add(2, 3);        // ok
 var sum = add(2, 'string'); // will throw a TypeError
 ```
 
+### Recursive types
+
+A self-referential type can be defined with `ducktype.recursive(fn[, options])`:
+
+```js
+var segment = ducktype.recursive(function (self) {
+  return ducktype(String, Number, [self]);
+});
+
+segment.test('a');                  // true
+segment.test(['a', 1, ['b', [2]]]); // true
+segment.test(['a', [true]]);        // false
+
+var node = ducktype.recursive(function (self) {
+  return {
+    value: Number,
+    next: ducktype(self, { optional: true })
+  };
+});
+
+node.test({ value: 1, next: { value: 2 } }); // true
+```
+
+Cyclic data structures safely return `false` instead of overflowing the call
+stack, while shared non-cyclic (DAG) references continue to validate normally.
+
 
 ## API
 

@@ -941,3 +941,146 @@ test('Attached types', function (t) {
   t.is(ducktype.integer.test(123), true);
   t.is(ducktype.integer.test(123.4), false);
 });
+
+test('Recursive - nested union array (issue #40)', function (t) {
+  var segment = ducktype.recursive(function (self) {
+    return ducktype(String, Number, [self]);
+  });
+
+  t.is(segment.test('a'), true);
+  t.is(segment.test(1), true);
+  t.is(segment.test([]), true);
+  t.is(segment.test(['a', 1, ['b', [2, ['c']]]]), true);
+
+  t.is(segment.test(true), false);
+  t.is(segment.test(null), false);
+  t.is(segment.test({}), false);
+  t.is(segment.test(['a', [1, [true]]]), false);
+});
+
+test('Recursive - linked list and tree objects', function (t) {
+  var node = ducktype.recursive(function (self) {
+    return {
+      value: Number,
+      next: ducktype(self, { optional: true })
+    };
+  });
+
+  t.is(node.test({ value: 1 }), true);
+  t.is(node.test({ value: 1, next: { value: 2, next: { value: 3 } } }), true);
+  t.is(node.test({ value: 1, next: { value: 'bad' } }), false);
+  t.is(node.test({ value: 1, next: null }), false);
+
+  var tree = ducktype.recursive(function (self) {
+    return {
+      value: String,
+      children: [self]
+    };
+  });
+
+  t.is(tree.test({ value: 'root', children: [] }), true);
+  t.is(tree.test({
+    value: 'root',
+    children: [
+      { value: 'a', children: [{ value: 'a1', children: [] }] },
+      { value: 'b', children: [] }
+    ]
+  }), true);
+  t.is(tree.test({
+    value: 'root',
+    children: [{ value: 'a', children: [{ value: 123, children: [] }] }]
+  }), false);
+});
+
+test('Recursive - allows shared non-cyclic (DAG) references', function (t) {
+  var segment = ducktype.recursive(function (self) {
+    return ducktype(String, Number, [self]);
+  });
+
+  var shared = ['a', 1];
+  t.is(segment.test([shared, shared]), true);
+  t.is(segment.test([shared, [shared, 'b']]), true);
+});
+
+test('Recursive - rejects cyclic data safely and unwinds state', function (t) {
+  var segment = ducktype.recursive(function (self) {
+    return ducktype(String, Number, [self]);
+  });
+
+  var cyclicArr = ['x'];
+  cyclicArr.push(cyclicArr);
+  t.is(segment.test(cyclicArr), false);
+  // Stack must be unwound so subsequent valid checks still succeed.
+  t.is(segment.test(['x', [1]]), true);
+
+  var node = ducktype.recursive(function (self) {
+    return {
+      value: Number,
+      next: ducktype(self, { optional: true })
+    };
+  });
+
+  var cyclicObj = { value: 1 };
+  cyclicObj.next = cyclicObj;
+  t.is(node.test(cyclicObj), false);
+  t.is(node.test({ value: 1, next: { value: 2 } }), true);
+});
+
+test('Recursive - direct self-recursion terminates on primitives and NaN', function (t) {
+  var impossible = ducktype.recursive(function (self) {
+    return self;
+  });
+
+  t.is(impossible.test(42), false);
+  t.is(impossible.test(NaN), false);
+  t.is(impossible.test('hello'), false);
+});
+
+test('Recursive - mutual recursion and cross-type cycle rejection', function (t) {
+  var typeB;
+  var typeA = ducktype.recursive(function (selfA) {
+    typeB = ducktype.recursive(function (selfB) {
+      return { kind: ducktype.construct(/^b$/), a: ducktype(selfA, { optional: true }) };
+    });
+    return { kind: ducktype.construct(/^a$/), b: ducktype(typeB, { optional: true }) };
+  });
+
+  t.is(typeA.test({ kind: 'a' }), true);
+  t.is(typeA.test({ kind: 'a', b: { kind: 'b', a: { kind: 'a', b: { kind: 'b' } } } }), true);
+  t.is(typeA.test({ kind: 'a', b: { kind: 'b', a: { kind: 'wrong' } } }), false);
+
+  var a = { kind: 'a' };
+  var b = { kind: 'b', a: a };
+  a.b = b;
+  t.is(typeA.test(a), false);
+});
+
+test('Recursive - options, validate error name, wrap, and invalid usage', function (t) {
+  var segment = ducktype.recursive(function (self) {
+    return ducktype(String, Number, [self]);
+  }, { name: 'Segment', optional: true, nullable: true });
+
+  t.is(segment.test(undefined), true);
+  t.is(segment.test(null), true);
+  t.is(segment.test(['ok', [1]]), true);
+
+  var err = t.throws(function () {
+    segment.validate(['ok', [true]]);
+  }, { instanceOf: TypeError });
+  t.true(err.message.indexOf('Segment') !== -1);
+
+  var wrapped = ducktype([segment, segment]).wrap(function (a, b) { return [a, b]; });
+  t.deepEqual(wrapped(['a', [2]], 'b'), [['a', [2]], 'b']);
+  t.throws(function () { wrapped([true], 'b'); }, { instanceOf: TypeError });
+
+  t.throws(function () {
+    ducktype.recursive('not a function');
+  }, { instanceOf: TypeError });
+
+  t.throws(function () {
+    ducktype.recursive(function (self) {
+      self.test(1);
+      return Number;
+    });
+  }, { instanceOf: Error });
+});

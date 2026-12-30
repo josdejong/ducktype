@@ -582,6 +582,59 @@
     }
   };
 
+  /**
+   * Create a recursive DuckType whose definition can reference itself.
+   * Cyclic data structures return false rather than overflowing the call stack,
+   * while shared non-cyclic (DAG) references remain valid.
+   *
+   * Syntax:
+   *     ducktype.recursive(function (self) { return ...; })
+   *     ducktype.recursive(function (self) { return ...; }, options)
+   *
+   * @param {Function} fn
+   * @param {{name: String, optional: Boolean, nullable: Boolean}} [options]
+   * @return {DuckType} ducktype
+   */
+  ducktype.recursive = function recursive(fn, options) {
+    if (typeof fn !== 'function') {
+      throw new TypeError('Function expected');
+    }
+
+    var resolved = null;
+    var seen = [];
+
+    // Note: `test` intentionally closes over `resolved` and `seen` rather than
+    // `this`, because combinators like `ducktype(self, { optional: true })`
+    // capture `self.test` unbound.
+    var self = new DuckType({
+      name: (options && options.name) || null,
+      test: function test(object) {
+        if (!resolved) {
+          throw new Error('Recursive ducktype cannot be tested before its definition completes');
+        }
+        var isNaNVal = (object !== object);
+        for (var i = 0, ii = seen.length; i < ii; i++) {
+          if (seen[i] === object || (isNaNVal && seen[i] !== seen[i])) {
+            return false;
+          }
+        }
+        seen.push(object);
+        try {
+          return resolved.test(object);
+        } finally {
+          seen.pop();
+        }
+      }
+    });
+
+    resolved = ducktype(fn(self));
+    if (!self.name) {
+      self.name = 'recursive';
+    }
+
+    return (options && Object.keys(options).length > 0) ? ducktype(self, options) : self;
+  };
+
   // attach each of the basic types to the ducktype function
   for (var type in basic) {
     if (basic.hasOwnProperty(type)) {
